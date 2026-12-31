@@ -1,0 +1,48 @@
+name: Build DROPKICK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure (universal arm64 + x86_64)
+        run: |
+          cmake -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            -DDROPKICK_BUILD_TESTS=ON
+
+      - name: Build AU, VST3 and the engine test
+        run: cmake --build build --config Release --target DROPKICK_AU DROPKICK_VST3 DROPKICK_Test -j 4
+
+      - name: Run offline engine test
+        run: ./build/DROPKICK_Test
+
+      - name: Sign (ad hoc) and zip
+        run: |
+          ART=build/DROPKICK_artefacts/Release
+          codesign --force --deep --sign - "$ART/AU/DROPKICK.component"
+          codesign --force --deep --sign - "$ART/VST3/DROPKICK.vst3"
+          mkdir -p dist
+          ditto -c -k --keepParent "$ART/AU/DROPKICK.component" dist/DROPKICK-AU.zip
+          ditto -c -k --keepParent "$ART/VST3/DROPKICK.vst3" dist/DROPKICK-VST3.zip
+
+      - name: Upload plugins
+        uses: actions/upload-artifact@v4
+        with:
+          name: DROPKICK-macOS
+          path: dist/*.zip
+
+      - name: Validate AU with auval
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R build/DROPKICK_artefacts/Release/AU/DROPKICK.component ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          auval -v aufx Drpk Mnrs
